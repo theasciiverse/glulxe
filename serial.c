@@ -31,9 +31,14 @@ typedef struct dest_struct {
    code -- that is, preference code. */
 int max_undo_level = 8;
 
+typedef struct undo_chain_struct {
+  unsigned char *ptr;
+  glui32 size;
+} undo_chain_t;
+
 static int undo_chain_size = 0;
 static int undo_chain_num = 0;
-static unsigned char **undo_chain = NULL;
+static undo_chain_t *undo_chain = NULL;
 
 #ifdef SERIALIZE_CACHE_RAM
 /* This will contain a copy of RAM (ramstate to endmem) as it exists
@@ -56,6 +61,8 @@ static int read_long(dest_t *dest, glui32 *val);
 static int write_byte(dest_t *dest, unsigned char val);
 static int read_byte(dest_t *dest, unsigned char *val);
 static int reposition_write(dest_t *dest, glui32 pos);
+static int write_buffer(dest_t *dest, unsigned char *ptr, glui32 len);
+static int read_buffer(dest_t *dest, unsigned char *ptr, glui32 len);
 
 /* init_serial():
    Set up the undo chain and anything else that needs to be set up.
@@ -66,23 +73,32 @@ int init_serial()
   undo_chain_size = 0;
   undo_chain = NULL;
   if (max_undo_level > 0) {
+    int ix;
     undo_chain_size = max_undo_level;
-    undo_chain = (unsigned char **)glulx_malloc(sizeof(unsigned char *) * undo_chain_size);
+    undo_chain = (undo_chain_t *)glulx_malloc(sizeof(undo_chain_t) * undo_chain_size);
     if (!undo_chain)
       return FALSE;
+    for (ix=0; ix<undo_chain_size; ix++) {
+      undo_chain[ix].ptr = NULL;
+      undo_chain[ix].size = 0;
+    }
   }
 
 #ifdef SERIALIZE_CACHE_RAM
   {
-    glui32 len = (endmem - ramstart);
+    glui32 ramlen = (endmem - ramstart);
+    glui32 readlen = (endgamefile - ramstart);
     glui32 res;
-    ramcache = (unsigned char *)glulx_malloc(sizeof(unsigned char *) * len);
-    if (!ramcache)
-      return FALSE;
-    glk_stream_set_position(gamefile, gamefile_start+ramstart, seekmode_Start);
-    res = glk_get_buffer_stream(gamefile, (char *)ramcache, len);
-    if (res != len)
-      return FALSE;
+    /* If alloc fails, will just fall back to reading game stream */
+    ramcache = (unsigned char *)glulx_malloc(sizeof(unsigned char) * ramlen);
+    if (ramcache) {
+      glk_stream_set_position(gamefile, gamefile_start+ramstart, seekmode_Start);
+      res = glk_get_buffer_stream(gamefile, (char *)ramcache, readlen);
+      if (res != readlen)
+        return FALSE;
+      if (readlen < ramlen)
+        memset(ramcache+readlen, 0, ramlen-readlen);
+    }
   }
 #endif /* SERIALIZE_CACHE_RAM */
 
@@ -97,7 +113,9 @@ void final_serial()
   if (undo_chain) {
     int ix;
     for (ix=0; ix<undo_chain_num; ix++) {
-      glulx_free(undo_chain[ix]);
+      glulx_free(undo_chain[ix].ptr);
+      undo_chain[ix].ptr = NULL;
+      undo_chain[ix].size = 0;
     }
     glulx_free(undo_chain);
   }
@@ -169,6 +187,7 @@ glui32 perform_saveundo()
     dest.ptr = glulx_realloc(dest.ptr, dest.pos);
     if (!dest.ptr)
       res = 1;
+    dest.size = dest.pos;
   }
   if (res == 0) {
     res = reposition_write(&dest, memstart-4);
@@ -192,13 +211,15 @@ glui32 perform_saveundo()
   if (res == 0) {
     /* It worked. */
     if (undo_chain_num >= undo_chain_size) {
-      glulx_free(undo_chain[undo_chain_num-1]);
-      undo_chain[undo_chain_num-1] = NULL;
+      glulx_free(undo_chain[undo_chain_num-1].ptr);
+      undo_chain[undo_chain_num-1].ptr = NULL;
+      undo_chain[undo_chain_num-1].size = 0;
     }
     if (undo_chain_size > 1)
       memmove(undo_chain+1, undo_chain, 
-        (undo_chain_size-1) * sizeof(unsigned char *));
-    undo_chain[0] = dest.ptr;
+        (undo_chain_size-1) * sizeof(undo_chain_t));
+    undo_chain[0].ptr = dest.ptr;
+    undo_chain[0].size = dest.size;
     if (undo_chain_num < undo_chain_size)
       undo_chain_num += 1;
     dest.ptr = NULL;
@@ -237,9 +258,9 @@ glui32 perform_restoreundo()
     return 1;
 
   dest.ismem = TRUE;
-  dest.size = 0;
   dest.pos = 0;
-  dest.ptr = undo_chain[0];
+  dest.size = undo_chain[0].size;
+  dest.ptr = undo_chain[0].ptr;
   dest.str = NULL;
 
   val = 0;
@@ -262,6 +283,9 @@ glui32 perform_restoreundo()
   if (res == 0) {
     res = read_stackstate(&dest, val, FALSE);
   }
+  if (dest.pos != dest.size) {
+    res = TRUE;
+  }
   /* ### really, many of the failure modes of those calls ought to
      cause fatal errors. The stack or main memory may be damaged now. */
 
@@ -271,10 +295,12 @@ glui32 perform_restoreundo()
   }
 
   if (res == 0) {
-    /* It worked. */
+    /* It worked. Discard the undo record. */
+    undo_chain[0].ptr = NULL;
+    undo_chain[0].size = 0;
     if (undo_chain_size > 1)
       memmove(undo_chain, undo_chain+1,
-        (undo_chain_size-1) * sizeof(unsigned char *));
+        (undo_chain_size-1) * sizeof(undo_chain_t));
     undo_chain_num -= 1;
     glulx_free(dest.ptr);
     dest.ptr = NULL;
@@ -308,13 +334,96 @@ void discard_undo()
   if (undo_chain_size == 0 || undo_chain_num == 0)
     return;
 
-  unsigned char *destptr = undo_chain[0];
+  unsigned char *destptr = undo_chain[0].ptr;
+  undo_chain[0].ptr = NULL;
+  undo_chain[0].size = 0;
 
   if (undo_chain_size > 1)
     memmove(undo_chain, undo_chain+1,
-      (undo_chain_size-1) * sizeof(unsigned char *));
+      (undo_chain_size-1) * sizeof(undo_chain_t));
   undo_chain_num -= 1;
+  
   glulx_free(destptr);
+}
+
+/* write_undo_chain():
+   Write out the current undo states to a (binary) file. The format
+   is dirt-simple: the number of states, then each state as a length/data
+   pair.
+   This is used only for autosave.
+*/
+int write_undo_chain(strid_t str)
+{
+  dest_t dest;
+  int ix, res;
+
+  dest.ismem = FALSE;
+  dest.size = 0;
+  dest.pos = 0;
+  dest.ptr = NULL;
+  dest.str = str;
+
+  if (undo_chain_size == 0 || undo_chain_num == 0) {
+    res = write_long(&dest, 0);
+    return res;
+  }
+
+  res = write_long(&dest, undo_chain_num);
+  if (res) return res;
+
+  for (ix=0; ix<undo_chain_num; ix++) {
+    res = write_long(&dest, undo_chain[ix].size);
+    if (res) return res;
+    res = write_buffer(&dest, undo_chain[ix].ptr, undo_chain[ix].size);
+    if (res) return res;
+  }
+  
+  return 0;
+}
+
+int read_undo_chain(strid_t str)
+{
+  dest_t dest;
+  int ix, res;
+  glui32 count, size;
+  
+  /* We shouldn't have any undos at this point, but just in case. */
+  for (ix=0; ix<undo_chain_num; ix++) {
+    glulx_free(undo_chain[ix].ptr);
+    undo_chain[ix].ptr = NULL;
+    undo_chain[ix].size = 0;
+  }
+
+  undo_chain_num = 0;
+
+  dest.ismem = FALSE;
+  dest.size = 0;
+  dest.pos = 0;
+  dest.ptr = NULL;
+  dest.str = str;
+
+  res = read_long(&dest, &count);
+  if (res) return res;
+
+  /* Don't read in more states than our configured chain size. */
+  
+  for (ix=0; ix<count && ix<undo_chain_size; ix++) {
+    res = read_long(&dest, &size);
+    if (res) return res;
+
+    unsigned char *ptr = glulx_malloc(size);
+    if (!ptr)
+      return 1;
+
+    res = read_buffer(&dest, ptr, size);
+    if (res) return res;
+
+    undo_chain[ix].ptr = ptr;
+    undo_chain[ix].size = size;
+    undo_chain_num++;
+  }
+
+  return 0;
 }
 
 /* perform_save():
@@ -704,7 +813,11 @@ static glui32 write_memstate(dest_t *dest)
   runlen = 0;
 
 #ifdef SERIALIZE_CACHE_RAM
-  cachepos = 0;
+  if (ramcache) {
+    cachepos = 0;
+  } else {
+    glk_stream_set_position(gamefile, gamefile_start+ramstart, seekmode_Start);
+  }
 #else /* SERIALIZE_CACHE_RAM */
   glk_stream_set_position(gamefile, gamefile_start+ramstart, seekmode_Start);
 #endif /* SERIALIZE_CACHE_RAM */
@@ -713,8 +826,15 @@ static glui32 write_memstate(dest_t *dest)
     ch = Mem1(pos);
     if (pos < endgamefile) {
 #ifdef SERIALIZE_CACHE_RAM
-      val = ramcache[cachepos];
-      cachepos++;
+      if (ramcache) {
+        val = ramcache[cachepos];
+        cachepos++;
+      } else {
+        val = glk_get_char_stream(gamefile);
+        if (val == -1) {
+          fatal_error("The game file ended unexpectedly while saving.");
+        }
+      }
 #else /* SERIALIZE_CACHE_RAM */
       val = glk_get_char_stream(gamefile);
       if (val == -1) {
@@ -777,7 +897,11 @@ static glui32 read_memstate(dest_t *dest, glui32 chunklen)
   runlen = 0;
 
 #ifdef SERIALIZE_CACHE_RAM
-  cachepos = 0;
+  if (ramcache) {
+    cachepos = 0;
+  } else {
+    glk_stream_set_position(gamefile, gamefile_start+ramstart, seekmode_Start);
+  }
 #else /* SERIALIZE_CACHE_RAM */
   glk_stream_set_position(gamefile, gamefile_start+ramstart, seekmode_Start);
 #endif /* SERIALIZE_CACHE_RAM */
@@ -785,8 +909,15 @@ static glui32 read_memstate(dest_t *dest, glui32 chunklen)
   for (pos=ramstart; pos<endmem; pos++) {
     if (pos < endgamefile) {
 #ifdef SERIALIZE_CACHE_RAM
-      val = ramcache[cachepos];
-      cachepos++;
+      if (ramcache) {
+        val = ramcache[cachepos];
+        cachepos++;
+      } else {
+        val = glk_get_char_stream(gamefile);
+        if (val == -1) {
+          fatal_error("The game file ended unexpectedly while restoring.");
+        }
+      }
 #else /* SERIALIZE_CACHE_RAM */
       val = glk_get_char_stream(gamefile);
       if (val == -1) {

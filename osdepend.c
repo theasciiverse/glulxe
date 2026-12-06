@@ -3,6 +3,8 @@
     http://eblong.com/zarf/glulx/index.html
 */
 
+#include <time.h>
+
 #include "glk.h"
 #include "glulxe.h"
 
@@ -38,7 +40,6 @@ static void xo_seed_random_4(glui32 seed0, glui32 seed1, glui32 seed2, glui32 se
 
 #ifdef OS_STDC
 
-#include <time.h>
 #include <stdlib.h>
 
 /* Allocate a chunk of memory. */
@@ -69,7 +70,6 @@ void glulx_free(void *ptr)
 
 #ifdef OS_UNIX
 
-#include <time.h>
 #include <stdlib.h>
 
 /* Allocate a chunk of memory. */
@@ -165,7 +165,6 @@ void glulx_free(void *ptr)
 #define _CRT_RAND_S
 #endif
 
-#include <time.h>
 #include <stdlib.h>
 
 /* Allocate a chunk of memory. */
@@ -256,7 +255,24 @@ glui32 glulx_random()
    Adapted from: https://prng.di.unimi.it/xoshiro128starstar.c
    About this algorithm: https://prng.di.unimi.it/
 */
-static uint32_t xo_table[4];
+static uint32_t xo_table[4] = { 0, 0, 0, 0 };
+
+/* The get_detstate() and set_detstate() routines save and restore the
+   entire RNG state. These are used only by autorestore. */
+void glulx_random_get_detstate(int *usenative, glui32 **arr, int *count)
+{
+    *usenative = rand_use_native;
+    *arr = xo_table;
+    *count = 4;
+}
+
+void glulx_random_set_detstate(int usenative, glui32 *arr, int count)
+{
+    rand_use_native = usenative;
+    if (count == 4) {
+        xo_seed_random_4(arr[0], arr[1], arr[2], arr[3]);
+    }
+}
 
 static void xo_seed_random_4(glui32 seed0, glui32 seed1, glui32 seed2, glui32 seed3)
 {

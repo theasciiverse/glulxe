@@ -64,10 +64,12 @@ static void extra_state_data_free(extra_state_data_t *);
 static int extra_state_serialize(glkunix_serialize_context_t, void *);
 static int extra_state_serialize_accel_param(glkunix_serialize_context_t, void *);
 static int extra_state_serialize_accel_func(glkunix_serialize_context_t, void *);
+static int extra_state_serialize_rand_detstate(glkunix_serialize_context_t, void *);
 static int extra_state_serialize_obj_id_entry(glkunix_serialize_context_t, void *);
 static int extra_state_unserialize(glkunix_unserialize_context_t, void *);
 static int extra_state_unserialize_accel_param(glkunix_unserialize_context_t, void *);
 static int extra_state_unserialize_accel_func(glkunix_unserialize_context_t, void *);
+static int extra_state_unserialize_rand_detstate(glkunix_unserialize_context_t, void *);
 static int extra_state_unserialize_obj_id_entry(glkunix_unserialize_context_t, void *);
 
 static char *game_signature = NULL;
@@ -268,6 +270,23 @@ void glkunix_do_autosave(glui32 selector, glui32 arg0, glui32 arg1, glui32 arg2)
         return;
     }
 
+    sprintf(pathname, "%s.undos", basepath);
+    strid_t usavefile = glkunix_stream_open_pathname_gen(pathname, TRUE, FALSE, 1);
+    if (!usavefile) {
+        glulx_free(pathname);
+        return;
+    }
+
+    res = write_undo_chain(usavefile);
+    if (res) {
+        glk_stream_close(usavefile, NULL);
+        glulx_free(pathname);
+        return;
+    }
+
+    glk_stream_close(usavefile, NULL);
+    usavefile = NULL;
+    
     extra_state_data_t *extra_state = extra_state_data_alloc();
     if (!extra_state) {
         glulx_free(pathname);
@@ -331,7 +350,24 @@ int glkunix_do_autorestore()
         glulx_free(pathname);
         return FALSE;
     }
-    
+
+    /* This one is optional. */
+    sprintf(pathname, "%s.undos", basepath);
+    strid_t usavefile = glkunix_stream_open_pathname_gen(pathname, FALSE, FALSE, 1);
+    if (usavefile) {
+        int res = read_undo_chain(usavefile);
+        if (res) {
+            glk_stream_close(usavefile, NULL);
+            glkunix_library_state_free(library_state);
+            extra_state_data_free(extra_state);
+            glulx_free(pathname);
+            return FALSE;
+        }
+
+        glk_stream_close(usavefile, NULL);
+        usavefile = NULL;
+    }
+
     sprintf(pathname, "%s.glksave", basepath);
     strid_t savefile = glkunix_stream_open_pathname_gen(pathname, FALSE, FALSE, 1);
     if (!savefile) {
@@ -614,6 +650,15 @@ static int extra_state_serialize(glkunix_serialize_context_t ctx, void *rock)
             glkunix_serialize_object_list(ctx, "glulx_accel_funcs", extra_state_serialize_accel_func, state->accel_func_count, sizeof(extra_glulx_accel_entry_t), state->accel_funcs);
         }
 
+        int usenative = FALSE;
+        glui32 *randarray = NULL;
+        int randcount = 0;
+        glulx_random_get_detstate(&usenative, &randarray, &randcount);
+        glkunix_serialize_uint32(ctx, "glulx_rand_use_native", usenative);
+        if (randarray && randcount) {
+            glkunix_serialize_object_list(ctx, "glulx_rand_detstate", extra_state_serialize_rand_detstate, randcount, sizeof(glui32), randarray);
+        }
+
         glkunix_serialize_uint32(ctx, "glulx_gamefiletag", state->gamefiletag);
         
         if (state->id_map_list) {
@@ -637,6 +682,13 @@ static int extra_state_serialize_accel_func(glkunix_serialize_context_t ctx, voi
     extra_glulx_accel_entry_t *entry = rock;
     glkunix_serialize_uint32(ctx, "index", entry->index);
     glkunix_serialize_uint32(ctx, "addr", entry->addr);
+    return TRUE;
+}
+
+static int extra_state_serialize_rand_detstate(glkunix_serialize_context_t ctx, void *rock)
+{
+    glui32 *param = rock;
+    glkunix_serialize_uint32(ctx, "param", *param);
     return TRUE;
 }
 
@@ -688,7 +740,23 @@ static int extra_state_unserialize(glkunix_unserialize_context_t ctx, void *rock
                 return FALSE;
         }
     }
-    
+
+    glui32 usenative;
+    glui32 *temprandstate = NULL;
+    glkunix_unserialize_uint32(ctx, "glulx_rand_use_native", &usenative);
+    if (glkunix_unserialize_list(ctx, "glulx_rand_detstate", &array, &count)) {
+        if (count) {
+            temprandstate = glulx_malloc(count * sizeof(glui32));
+            if (!glkunix_unserialize_object_list_entries(array, extra_state_unserialize_rand_detstate, count, sizeof(glui32), temprandstate))
+                return FALSE;
+            glulx_random_set_detstate(usenative, temprandstate, count);
+        }
+    }
+    if (temprandstate) {
+        glulx_free(temprandstate);
+        temprandstate = NULL;
+    }
+
     glkunix_unserialize_uint32(ctx, "glulx_gamefiletag", &state->gamefiletag);
 
     if (glkunix_unserialize_list(ctx, "glulx_id_map_list", &array, &count)) {
@@ -718,6 +786,13 @@ static int extra_state_unserialize_accel_func(glkunix_unserialize_context_t ctx,
     extra_glulx_accel_entry_t *entry = rock;
     glkunix_unserialize_uint32(ctx, "index", &entry->index);
     glkunix_unserialize_uint32(ctx, "addr", &entry->addr);
+    return TRUE;
+}
+
+static int extra_state_unserialize_rand_detstate(glkunix_unserialize_context_t ctx, void *rock)
+{
+    glui32 *param = rock;
+    glkunix_unserialize_uint32(ctx, "param", param);
     return TRUE;
 }
 
