@@ -6,19 +6,20 @@ Andrew Plotkin's Glulx interpreter, built against his
 edition, so Unicode text, status lines and other Glk windows work in the
 terminal. Both are MIT-licensed (`LICENSE`, `glkterm/LICENSE`).
 
-- glulxe: upstream's `glulxe-0.6.1` tag (October 2023),
-  5c4644f4463acc5e63cf4ef778f774c2f72d900d. Upstream is the `upstream`
-  remote; the `asciiverse` branch starts there.
+- glulxe: upstream's `master` at 56ab8743bab565de307bd892c555d8d8897ed517
+  (2026-05-05; 0.6.1 plus later fixes), merged on 2026-12-06. Upstream is
+  the `upstream` remote; the `asciiverse` branch merges it.
 - GlkTerm: branch `widechar` at 32fefd01fb759cd538a91d14c7f9320c1b476669
   (January 2020: GlkTerm 1.0.4 with the switch to the MIT license), merged
   with its history under `glkterm/` (`git subtree`, remote `glkterm`).
 
-Why 0.6.1 and not upstream's newer `master`: since June 2025 `master` sets
-the Glk working directory to the story file's folder, so saves, transcripts
-and data files land next to the story instead of in the current directory.
-0.6.1 keeps them in the current directory.
+## Code
 
-## Code (GlkTerm only; glulxe is unchanged)
+- `Keep saves in the current directory`: reverts upstream's 6ded06b
+  (June 2025), which sets the Glk working directory to the story file's
+  folder, so saves, transcripts and data files landed next to the story.
+  Story titles bundle glulxe in their install folder and start it from a
+  saves folder outside it, so they go to the current directory, as in 0.6.1.
 
 - `glkterm: include <curses.h> for the wide-character functions`:
   `gtncursesw.c` asked for `<ncursesw/ncurses.h>`, which Alpine and macOS
@@ -54,7 +55,7 @@ and data files land next to the story instead of in the current directory.
 - `asciiverse/build.sh`: a fully static Linux build in Alpine, and macOS
   builds that link only the system's ncurses (the script fails otherwise).
 - `asciiverse/build-glulxe.sh`: the same build from upstream's pinned
-  commits plus the four GlkTerm fixes above, self-contained, for story
+  commits plus the changes above, self-contained, for story
   repositories that bundle glulxe with their story. It gives a binary
   identical to `asciiverse/build.sh`.
 - `asciiverse/nfpm.yaml`: .deb, .rpm, .apk and Arch packages named
