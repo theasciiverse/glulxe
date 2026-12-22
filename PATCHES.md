@@ -38,6 +38,11 @@ terminal. Both are MIT-licensed (`LICENSE`, `glkterm/LICENSE`).
   "hit any key to page" mode and the first key of the next command was
   lost ("look" arrived as "ook"). The window now remembers how far the
   player had read.
+- `glkterm: Windows`: for the Windows build (since v0.6.1-av.2, x64 and
+  ARM64), `gtoption.h` turns off the Unix signal options (SIGTSTP,
+  SIGWINCH) on `_WIN32`, and `gli_get_key()` handles curses' `KEY_RESIZE`
+  (`resize_term(0, 0)`, then GlkTerm's own resize), which is how PDCurses
+  reports a resized console.
 
 ## Build options (asciiverse/build.sh)
 
@@ -45,7 +50,10 @@ terminal. Both are MIT-licensed (`LICENSE`, `glkterm/LICENSE`).
   pointers, which GCC warns may break with strict aliasing at -O2
   (upstream's Makefile does not optimise at all).
 - Linux: `-DOS_UNIX -DUNIX_RAND_GETRANDOM`, as upstream's Makefile
-  recommends for Linux. macOS: `-DOS_MAC` (arc4random).
+  recommends for Linux. macOS: `-DOS_MAC` (arc4random). Windows:
+  `-DOS_WINDOWS`, in MSYS2 (UCRT64 gcc for x64, CLANGARM64 clang for
+  ARM64), against PDCurses with `PDC_WIDE PDC_FORCE_UTF8`, linked
+  statically.
 - Compiled with the default C dialect rather than GlkTerm Makefile's
   `gcc -ansi`, under which `cgdate.c` used `timegm`, `gmtime_r` and
   `localtime_r` without declarations.
@@ -60,11 +68,15 @@ terminal. Both are MIT-licensed (`LICENSE`, `glkterm/LICENSE`).
   identical to `asciiverse/build.sh`.
 - `asciiverse/nfpm.yaml`: .deb, .rpm, .apk and Arch packages named
   `glulxe-asciiverse` (they conflict with a distribution's own glulxe).
+- `asciiverse/win-pdcurses.sh`: PDCurses 3.9 (public domain), pinned by
+  its commit, built for the Windows build and linked in statically.
+- `asciiverse/win-compat.h`: what GlkTerm needs from POSIX that MinGW's C
+  library lacks (`gmtime_r`, `timegm`, `wcwidth` and a few more),
+  included before every file in the Windows build.
 - `.github/workflows/release.yml`: builds all of it on a tag.
 
 ## Not built
 
-- Windows: GlkTerm is a curses library for Unix terminals.
 - glulxdump, the profiler and the debugger (`VM_DEBUGGER`, needs libxml2).
 
 ## Ours

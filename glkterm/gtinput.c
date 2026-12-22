@@ -648,6 +648,17 @@ int gli_get_key(glui32 *key)
     int status;
     
     status = local_get_wch(&keycode);
+
+#ifdef _WIN32
+    /* Asciiverse: PDCurses tells of a resized console with KEY_RESIZE
+        (there is no SIGWINCH): lay the windows out again, and report no
+        key. */
+    if (status == KEY_CODE_YES && keycode == KEY_RESIZE) {
+        resize_term(0, 0);
+        gli_windows_size_change();
+        return ERR;
+    }
+#endif
     
     *key = gli_translate_key(status, keycode);
     

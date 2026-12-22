@@ -13,7 +13,21 @@
 # which GCC warns may break at -O2 (upstream's own Makefile does not
 # optimise at all).
 set -eu
-if [ -f /etc/alpine-release ]; then
+if [ -n "${MSYSTEM:-}" ]; then
+  # Windows (MSYS2): GlkTerm against PDCurses (asciiverse/win-pdcurses.sh),
+  # with asciiverse/win-compat.h for the POSIX calls MinGW lacks; static.
+  sh asciiverse/win-pdcurses.sh
+  pdc=$(cygpath -m "$PWD/build/pdcurses"); hw=$(cygpath -m "$PWD/asciiverse")
+  cc="${CC:-cc}"; os="-DOS_WINDOWS"; ld="-static"
+  opt="-O2 -fno-strict-aliasing -Werror=implicit-function-declaration -DPDC_WIDE -DPDC_FORCE_UTF8 -I$pdc -include $hw/win-compat.h"
+  make -C glkterm clean >/dev/null
+  make -C glkterm CC="$cc" OPTIONS="$opt"
+  rm -f ./*.o glulxe.exe
+  make CC="$cc" OPTIONS="$opt -Wall -Wno-unused $os $ld" \
+    GLKINCLUDEDIR=glkterm GLKLIBDIR=glkterm GLKMAKEFILE=Make.glktermw LINKLIBS="$pdc/pdcurses.a" glulxe
+  strip glulxe.exe
+  exit 0
+elif [ -f /etc/alpine-release ]; then
   apk add --no-cache build-base ncurses-dev ncurses-static >/dev/null
   cc="cc"; os="-DOS_UNIX -DUNIX_RAND_GETRANDOM"; ld="-static"; curses="-lncursesw"
 else

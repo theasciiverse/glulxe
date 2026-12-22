@@ -47,7 +47,9 @@
     gtevent.c to use a different time API.
 */
 
+#ifndef _WIN32 /* Asciiverse: no such signals on Windows */
 #define OPT_USE_SIGNALS
+#endif
 
 /* OPT_USE_SIGNALS should be defined if your OS uses SIGINT, SIGHUP,
     SIGTSTP and SIGCONT signals when the program is interrupted, paused, 
@@ -65,7 +67,9 @@
     the greatest solution, but it works.)
 */
 
+#ifndef _WIN32 /* Asciiverse: resizes come as KEY_RESIZE there */
 #define OPT_WINCHANGED_SIGNAL
+#endif
 
 /* OPT_WINCHANGED_SIGNAL should be defined if your OS sends a
     SIGWINCH signal whenever the window size changes. If this
